@@ -1,0 +1,10 @@
+# secrets and local settings
+.env
+
+# python
+__pycache__/
+*.pyc
+.venv/
+
+# local data, never committed
+data/
