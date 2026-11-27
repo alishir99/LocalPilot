@@ -4,7 +4,7 @@ import numpy as np
 def embed(text):
     """Return the bge-m3 embedding of `text` (1024 numbers) from the local Ollama server."""
     response = requests.post(
-        "http://localhost:11434/api/embed",
+        "http://127.0.0.1:11434/api/embed",
         json={"model": "bge-m3", "input": text},
     )
     vector = response.json()["embeddings"][0]
@@ -24,9 +24,12 @@ def cosine(a,b):
     a,b = np.array(a), np.array(b)
     return np.dot(a,b)/(np.linalg.norm(a)*np.linalg.norm(b))
 
-q  = embed("Hur många semesterdagar har jag?")
-s1 = embed("Anställda har 25 dagars ledighet per år.")
-s2 = embed("Kontoret ligger på Lindholmen i Göteborg.")
 
-print("q vs s1:", cosine(q, s1))
-print("q vs s2:", cosine(q, s2))
+if __name__ == "__main__": 
+    q  = embed("Hur många semesterdagar har jag?")
+    s1 = embed("Anställda har 25 dagars ledighet per år.")
+    s2 = embed("Kontoret ligger på Lindholmen i Göteborg.")
+
+    print("q vs s1:", cosine(q, s1))
+    print("q vs s2:", cosine(q, s2))
+    print(cosine([1, 0, 0], [0.9, 0.1, 0]))
