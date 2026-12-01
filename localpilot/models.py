@@ -22,7 +22,7 @@ def embed(text):
     return embed_many([text])[0]
 
 
-def chat(messages, schema=None, model=None, temperature=0):
+def chat(messages, schema=None, model=None, temperature=0, max_tokens=None):
     """Send a chat (a list of {"role", "content"} messages) to the local LLM and return its reply.
     With `schema` (a JSON schema), the reply is forced to be JSON matching it.
     `model` overrides CHAT_MODEL, so each agent can use its own model."""
@@ -35,6 +35,8 @@ def chat(messages, schema=None, model=None, temperature=0):
     }
     if schema:
         body["format"] = schema
+    if max_tokens:  # a hard stop: a small model can write one JSON string forever
+        body["options"]["num_predict"] = max_tokens
     response = requests.post(f"{config.OLLAMA_URL}/api/chat", json=body, timeout=300)
     response.raise_for_status()
     return response.json()["message"]["content"]

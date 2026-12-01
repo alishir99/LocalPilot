@@ -2,18 +2,22 @@
 Run from the project root: python -m localpilot.ui"""
 import ctypes
 import ctypes.wintypes as w
+import functools
 import json
 import os
+import re
 import subprocess
 import threading
 import uuid
+import webbrowser
 from pathlib import Path
 
+import anyio
 import requests
 import webview
 from langgraph.types import Command
 
-from localpilot import config
+from localpilot import browser, config
 from localpilot import research
 from localpilot.agent import build_graph
 
@@ -38,6 +42,8 @@ class Api:
         self.research_graph = research.build_graph()
         self.config = None
         self.state = {}
+        self.decided = threading.Event()
+        self.allowed = False
 
     # ---------- asking ----------
 
@@ -107,6 +113,41 @@ class Api:
                          "snippet": " ".join(s["content"].split())[:220]} for n, s in enumerate(final["sources"], start=1)],
         }
 
+    def browse(self, goal):
+        """Browser agent: every step is pushed to the window; risky actions wait for the user's yes."""
+        def on_step(step):
+            event = {"type": "step", "step": step["step"], "what": human(step), "thought": step["thought"],
+                     "result": step["result"][:200], "approval": step["approval"]}
+            window.evaluate_js(f"ui.event({json.dumps(event)})")
+
+        try:
+            r = anyio.run(functools.partial(browser.browse, goal, browser.start_url(goal),
+                                            approve=self._ask_user, on_step=on_step))
+        except Exception as error:  # Node.js missing, Ollama not running, etc.
+            return {"type": "error", "text": str(error)}
+        last = r["steps"][-1] if r["steps"] else {}
+        self.state = {"page": last.get("url", ""), "trace": r["trace"]}
+        return {"type": "browsed", "status": r["status"], "answer": r["answer"], "title": last.get("title", ""),
+                "steps": len(r["steps"]), "seconds": r["seconds"]}
+
+    def _ask_user(self, text):
+        """Called from the agent's thread: show the approval card and wait for the answer (no answer in 2 min = no)."""
+        self.decided.clear()
+        window.evaluate_js(f"ui.event({json.dumps({'type': 'approval', 'text': text})})")
+        return self.decided.wait(120) and self.allowed
+
+    def browser_decide(self, yes):
+        self.allowed = bool(yes)
+        self.decided.set()
+
+    def open_page(self):
+        if self.state.get("page", "").startswith(("http://", "https://")):
+            webbrowser.open(self.state["page"])  # the user's own browser, with their own profile
+        self.hide()
+
+    def open_trace(self):
+        os.startfile(self.state["trace"])  # the folder with trace.json and a screenshot per step
+
     def _status(self, text):
         window.evaluate_js(f"ui.status({json.dumps(text)})")
 
@@ -135,6 +176,14 @@ class Api:
 
     def hide(self):
         window.hide()
+
+
+def human(step):
+    """A browser step in plain words for the window."""
+    name = re.match(r'\w+ "(.*)"', step["element"] or "")
+    name = name.group(1) if name else step["ref"]
+    return {"click": f"Click “{name}”", "type": f"Type “{step['text']}”", "navigate": f"Open {step['text']}",
+            "back": "Go back", "done": "Answer", "give_up": "Give up"}.get(step["action"], "Invalid reply")
 
 
 def show():

@@ -237,6 +237,10 @@
   .chaos.on { color: #d9b8ff; }
   .chaos[hidden] { display: none; }
   .missing { margin-top: 14px; }
+  .found { display: flex; gap: 8px; margin: 12px 0 2px; flex-wrap: wrap; }
+  .link-btn { background: var(--glass); border: 0; color: var(--text-2); font: inherit; font-size: 12.5px; cursor: pointer;
+    padding: 6px 12px; border-radius: 12px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+  .link-btn:hover { color: var(--text); background: rgba(255,255,255,.12); }
 
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -258,6 +262,9 @@
       <div class="tools">
         <button class="tool" id="research" aria-pressed="false" title="Research mode: plan, parallel agents, judge" aria-label="Research mode">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.2"/><circle cx="19" cy="5" r="2.2"/><circle cx="19" cy="12" r="2.2"/><circle cx="19" cy="19" r="2.2"/><path d="M7.2 12h9.6M7 11l9.9-5.2M7 13l9.9 5.2"/></svg>
+        </button>
+        <button class="tool" id="browse" aria-pressed="false" title="Browse the web: give it a goal" aria-label="Browse the web">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.7 3.8 5.7 3.8 9s-1.3 6.3-3.8 9c-2.5-2.7-3.8-5.7-3.8-9S9.5 5.7 12 3z"/></svg>
         </button>
         <button class="tool" data-prefix="Which file is about " title="Find a file" aria-label="Find a file">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4"/><path d="M14 3l5 5h-5z"/><circle cx="16.5" cy="16.5" r="3"/><path d="M21 21l-2.3-2.3"/></svg>
@@ -360,6 +367,16 @@ const views = {
       ? `<div class="missing">${note("", ICON.info, "Could not answer every part", r.missing.map(esc).join(" · "))}</div>` : "";
     return views.answer(r) + missing + `<div class="label">How it was answered</div>` + boardHTML();
   },
+  browsed(r) {
+    const head = r.status === "done"
+      ? `<div class="answer">${render(r.answer)}</div>`
+      : note("", ICON.info, STOPPED[r.status] || "Stopped", esc(r.answer));
+    const meta = `${r.steps} step${r.steps === 1 ? "" : "s"} · ${Math.round(r.seconds)} s`;
+    return head + `<div class="found">
+        ${r.title ? `<button class="link-btn" id="open-page">Open “${esc(r.title)}”</button>` : ""}
+        <button class="link-btn" id="open-trace">Open trace · ${meta}</button></div>
+      <div class="label">What it did</div>` + trailHTML();
+  },
   error({ text }) {
     return note("error", ICON.warn, "Something isn't running",
       `Check that Ollama and the database are started (docker compose up -d). ${esc(text).slice(0, 160)}`);
@@ -376,7 +393,7 @@ async function handle(promise) {
 }
 
 // ---------- research mode: the live board ----------
-let research = false, chaos = 0, board = { plan: [], cards: {}, phase: "" };
+let mode = "ask", chaos = 0, board = { plan: [], cards: {}, phase: "" };
 const CHAOS_STEPS = [0, 0.3, 0.6];
 
 function boardHTML() {
@@ -399,10 +416,43 @@ function setChaos(value) {
   b.classList.toggle("on", chaos > 0);
 }
 
+// ---------- browse mode: one row per step, and approval for risky actions ----------
+let trail = [], asking = false;
+const STOPPED = { gave_up: "The agent gave up", stuck: "The agent got stuck", blocked: "Stopped by a safety rule",
+                  denied: "Stopped: not approved", max_steps: "Out of steps" };
+
+function chipFor(s) {
+  if (s.result === "done") return ["ok", "Answered"];
+  if (s.result === "ok") return s.approval ? ["injected", "Approved"] : ["ok", "Done"];
+  if (s.result.startsWith("Rejected")) return ["retry", "Answer rejected"];
+  if (s.result.startsWith("Blocked")) return ["bad", "Blocked"];
+  return ["bad", { denied: "Not approved", stuck: "Stuck", gave_up: "Gave up" }[s.result] || "Didn't work"];
+}
+function trailHTML() {
+  return `<div class="board">${trail.map((s) => {
+    const [state, label] = chipFor(s);
+    return `<div class="agent"><span class="dot ${state}"></span><span class="num">${s.step}</span>
+      <span class="q">${esc(s.what)}<span class="why">${esc(s.thought)}</span></span>
+      <span class="chip ${state}">${esc(label)}</span></div>`;
+  }).join("")}</div>`;
+}
+function allow(yes) {
+  if (!asking) return;
+  asking = false;
+  window.pywebview.api.browser_decide(yes);
+  paint(`<div class="status">${yes ? "Approved, continuing…" : "Stopping…"}</div>${trailHTML()}`);
+}
+
 function ask() {
   const text = q.value.trim();
   if (!text || busy) return;
-  if (research) {
+  if (mode === "browse") {
+    trail = [];
+    ui.status("Opening the browser…");
+    handle(window.pywebview.api.browse(text));
+    return;
+  }
+  if (mode === "research") {
     board = { plan: [], cards: {}, phase: "Planning…" };
     ui.status("Planning…");
     handle(window.pywebview.api.research(text, chaos));
@@ -423,6 +473,18 @@ window.ui = {
   status(text) { show(`<div class="status">${esc(text)}</div>`); },
   focus() { q.focus(); q.select(); fit(); },
   event(e) {
+    if (e.type === "step") {
+      trail.push(e);
+      return paint(`<div class="status">Browsing… step ${e.step}</div>${trailHTML()}`);
+    }
+    if (e.type === "approval") {
+      asking = true;
+      paint(`<div class="confirm"><span class="squircle">WEB</span>
+        <div class="meta"><h3>Allow the agent to ${esc(e.text)}?</h3><p>This action can have consequences on the website.</p></div>
+        <button class="btn" id="deny">Stop <kbd>esc</kbd></button>
+        <button class="btn primary" id="allow">Allow</button></div>${trailHTML()}`);
+      return $("#allow").focus();
+    }
     if (e.type === "plan") {
       board.plan = e.plan;
       e.plan.forEach((_, i) => { board.cards[i] = { state: "working", label: "Working…", why: "searching your documents", attempt: 1, injected: "" }; });
@@ -450,25 +512,32 @@ window.ui = {
 q.addEventListener("keydown", (e) => { if (e.key === "Enter") ask(); });
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (pending) decide(false); else window.pywebview.api.hide();
+  if (asking) allow(false); else if (pending) decide(false); else window.pywebview.api.hide();
 });
 document.querySelectorAll(".tool[data-prefix]").forEach((b) => b.addEventListener("click", () => {
   q.value = b.dataset.prefix; q.focus();
 }));
-$("#research").addEventListener("click", () => {
-  research = !research;
-  $("#research").setAttribute("aria-pressed", research);
-  $("#chaos").hidden = !research;
-  panel.classList.toggle("research", research);
+const PLACEHOLDER = { ask: "Ask LocalPilot", research: "Research a question with several parts",
+                      browse: "Give the browser a goal, e.g. books.toscrape.com: price of Sharp Objects" };
+function setMode(m) {  // the Research and Browse buttons are toggles; at most one is on
+  mode = mode === m ? "ask" : m;
+  for (const id of ["research", "browse"]) $("#" + id).setAttribute("aria-pressed", mode === id);
+  $("#chaos").hidden = mode !== "research";
+  panel.classList.toggle("research", mode === "research");
+  q.placeholder = PLACEHOLDER[mode];
   fit();
-  q.placeholder = research ? "Research a question with several parts" : "Ask LocalPilot";
   q.focus();
-});
+}
+$("#research").addEventListener("click", () => setMode("research"));
+$("#browse").addEventListener("click", () => setMode("browse"));
 $("#chaos").addEventListener("click", () => setChaos(CHAOS_STEPS[(CHAOS_STEPS.indexOf(chaos) + 1) % CHAOS_STEPS.length]));
 body.addEventListener("click", (e) => {
   const el = e.target.closest("button");
   if (!el) return;
   if (el.id === "yes" || el.id === "no") return decide(el.id === "yes");
+  if (el.id === "allow" || el.id === "deny") return allow(el.id === "allow");
+  if (el.id === "open-page") return window.pywebview.api.open_page();
+  if (el.id === "open-trace") return window.pywebview.api.open_trace();
   if (el.dataset.n) return window.pywebview.api.open_source(+el.dataset.n);
   if (el.dataset.i) return window.pywebview.api.open_found(+el.dataset.i);
 });
@@ -477,7 +546,7 @@ body.addEventListener("mouseover", (e) => {
   const n = e.target.closest("[data-n]")?.dataset.n;
   body.querySelectorAll("[data-n]").forEach((el) => el.classList.toggle("lit", el.dataset.n === n));
 });
-window.addEventListener("blur", () => { if (!busy && !pending) window.pywebview?.api.hide(); });
+window.addEventListener("blur", () => { if (!busy && !pending && !asking) window.pywebview?.api.hide(); });
 window.addEventListener("pywebviewready", async () => {
   const { model, chaos: startChaos } = await window.pywebview.api.info();
   $("#model").textContent = `On-device · private · ${model}`;
