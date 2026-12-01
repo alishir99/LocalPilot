@@ -22,15 +22,16 @@ def embed(text):
     return embed_many([text])[0]
 
 
-def chat(messages, schema=None):
+def chat(messages, schema=None, model=None, temperature=0):
     """Send a chat (a list of {"role", "content"} messages) to the local LLM and return its reply.
-    With `schema` (a JSON schema), the reply is forced to be JSON matching it."""
+    With `schema` (a JSON schema), the reply is forced to be JSON matching it.
+    `model` overrides CHAT_MODEL, so each agent can use its own model."""
     body = {
-        "model": config.CHAT_MODEL,
+        "model": model or config.CHAT_MODEL,
         "messages": messages,
         "stream": False,
         "think": False,
-        "options": {"temperature": 0},
+        "options": {"temperature": temperature},
     }
     if schema:
         body["format"] = schema

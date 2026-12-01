@@ -14,6 +14,7 @@ import webview
 from langgraph.types import Command
 
 from localpilot import config
+from localpilot import research
 from localpilot.agent import build_graph
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,6 +35,7 @@ class Api:
 
     def __init__(self):
         self.graph = build_graph()
+        self.research_graph = research.build_graph()
         self.config = None
         self.state = {}
 
@@ -76,6 +78,35 @@ class Api:
             }
         return {"type": "message", "text": self.state.get("reply", "")}
 
+    def research(self, request, chaos):
+        """Research mode: planner, parallel workers, judge, synthesizer. Every step is pushed to the live board."""
+        def on_event(node, change):
+            if node == "plan":
+                event = {"type": "plan", "plan": change["plan"]}
+            elif node == "worker":
+                r = change["results"][0]
+                event = {"type": "worker", **{k: r[k] for k in ("i", "attempt", "status", "error", "injected", "seconds")}}
+            elif node == "judge":
+                event = {"type": "judge", "verdicts": {
+                    i: {"accepted": v["accepted"], "retry": v["retry"], "no_answer": v.get("no_answer", False),
+                        "score": v["score"], "reason": v["reason"]} for i, v in change["verdicts"].items()}}
+            else:
+                event = {"type": "synthesize"}
+            window.evaluate_js(f"ui.event({json.dumps(event)})")
+
+        try:
+            final = research.run(self.research_graph, request, float(chaos), on_event)
+        except Exception as error:
+            return {"type": "error", "text": str(error)}
+        self.state = {"sources": final["sources"]}
+        return {
+            "type": "research",
+            "text": final["answer"],
+            "missing": final["missing"],
+            "sources": [{"n": n, "name": Path(s["path"]).name, "page": s["page"],
+                         "snippet": " ".join(s["content"].split())[:220]} for n, s in enumerate(final["sources"], start=1)],
+        }
+
     def _status(self, text):
         window.evaluate_js(f"ui.status({json.dumps(text)})")
 
@@ -97,7 +128,7 @@ class Api:
     # ---------- window ----------
 
     def info(self):
-        return {"model": config.CHAT_MODEL}
+        return {"model": config.CHAT_MODEL, "chaos": config.CHAOS}
 
     def resize(self, height):
         window.resize(WIDTH, max(MIN_HEIGHT, min(MAX_HEIGHT, int(height))))

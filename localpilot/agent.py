@@ -1,6 +1,5 @@
 import json
 import os
-import re
 import uuid
 from pathlib import Path
 from typing import TypedDict
@@ -10,7 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from localpilot.models import chat
-from localpilot.rag import answer
+from localpilot.rag import DONT_KNOW, answer, cited_numbers, citation_problem
 from localpilot.search import search
 
 MAX_ATTEMPTS = 2
@@ -60,25 +59,12 @@ def answer_question(state):
 
 def verify(state):
     """Verifier: plain code, no LLM. Rejects answers without valid citations."""
-    reply, count = state["reply"].strip(), len(state["sources"])
-    cited = [int(n) for n in re.findall(r"\[(\d+)\]", reply)]
-
-    if reply == "I don't know.":
-        problem = ""
-    elif "I don't know" in reply:
-        problem = "Do not mix an answer with 'I don't know'. Either answer with citations, or reply exactly: I don't know."
-    elif not cited:
-        problem = "Your answer has no citations. Cite a source like [1] after every claim, or reply exactly: I don't know."
-    elif any(n < 1 or n > count for n in cited):
-        problem = f"You cited a source that does not exist. Only use [1] to [{count}]."
-    else:
-        problem = ""
-
+    problem = citation_problem(state["reply"], len(state["sources"]))
     if problem and state["attempts"] >= MAX_ATTEMPTS:
-        return {"feedback": "", "reply": "I don't know.", "cited": []}  # still wrong after retries: refuse rather than guess
+        return {"feedback": "", "reply": DONT_KNOW, "cited": []}  # still wrong after retries: refuse rather than guess
     if problem:
         return {"feedback": problem}
-    return {"feedback": "", "cited": sorted(set(cited))}
+    return {"feedback": "", "cited": cited_numbers(state["reply"])}
 
 
 def find_files(state):

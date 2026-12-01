@@ -73,3 +73,55 @@ What the numbers say:
 4. **Tried and not adopted:** removing English and Swedish stopwords from the keyword query improved keyword search
    (Hit@5 0.72 to 0.84) but lowered hybrid on the hand-written questions. With 11 such questions,
    one question is ±0.09, so the result is noise. More hand-written questions come before more tuning.
+
+## Research mode: planner, parallel workers, judge
+
+For questions with several parts, one search is not enough: "How did Volvo's profit change, how many
+people work there, and what does the Transformer use instead of recurrence?" touches three documents.
+Research mode (the network button in the search bar, or `python -m localpilot.research "..."`) splits the work:
+
+```
+             ┌─▶ worker 1 ─┐
+  planner ───┼─▶ worker 2 ─┼─▶ judge ──┬─▶ synthesizer ─▶ answer + "could not answer: ..."
+   (Send)    └─▶ worker 3 ─┘    │      │
+                   ▲            │      │
+                   └── retry ───┘ (rejected parts only, once, with the judge's reason as feedback)
+```
+
+- **Planner** splits the question into at most 4 sub-questions (JSON schema). If planning fails, the question runs as one part.
+- **Workers** run in parallel with LangGraph's `Send`; each is the RAG pipeline above with a timeout.
+- **Judge** checks every part: plain-code citation checks first (cheap and certain), then an LLM scores 1–5 whether the
+  cited sources support the answer. Below 3 is rejected and retried once with the reason as feedback.
+- **Synthesizer** merges the accepted parts, renumbers their citations into one source list, and falls back to listing
+  the parts as they are if the LLM breaks a citation.
+
+**Why several agents here, and not one?** The parts are independent, so they can run in parallel, and each part gets
+its own retrieval instead of one search that has to cover three topics. The judge gives every part a pass/fail,
+which makes partial failure visible instead of hiding it inside one long answer.
+
+### Failure is part of the design
+
+| Failure | Where it happens | What the system does |
+|---|---|---|
+| Worker crashes | exception inside a worker | caught, marked failed with the reason, retried once |
+| Worker hangs | no answer within `WORKER_TIMEOUT` | treated as a failure, retried once |
+| Hallucination | confident answer without citations | the judge's code check rejects it, retried with feedback |
+| Weak answer | cites sources that don't support it | the LLM judge scores it below 3, retried |
+| Not in the documents | worker answers "I don't know" | not retried; listed under "could not answer" |
+| Still failing after the retry | any of the above | the answer covers the parts that passed and names the parts that didn't |
+| Planner or synthesizer fails | bad JSON, broken citations | fall back to one part / to the parts as written |
+
+**Fault injection** makes this visible on demand: `CHAOS=0.3` in `.env`, `--chaos 0.6` on the command line, or the
+"Fault injection" switch in the window makes each worker crash, time out or hallucinate at random. The window shows
+one live card per worker (working, judging, accepted 5/5, retrying, failed) with the injected failure marked.
+`python -m tests.test_research` checks the retry and reporting logic with fake workers, without Ollama.
+
+### What testing it taught me
+
+- **The judge was wrong because it saw too little.** It rejected "operating income SEK 48.5 billion" as unsupported:
+  it was shown only the first 800 characters of each source, and the figure sits at the end of the chunk. It now gets whole chunks.
+- **An LLM judge is not a fact checker.** It accepted "about 99,000 employees" and "89,839 employees" in one answer as
+  "consistent". The code checks catch missing or invalid citations every time; meaning-level checks with a 4B judge are a
+  score, not a guarantee. A larger `JUDGE_MODEL` is one setting away.
+- **Parallel in the graph is not parallel on the GPU.** With one 4 GB GPU, Ollama runs most model calls one after another,
+  so three workers finish in roughly the sum of their times. The graph is ready for more hardware without changes.

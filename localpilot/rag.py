@@ -1,3 +1,4 @@
+import re
 import sys
 from pathlib import Path
 
@@ -9,6 +10,27 @@ Rules:
 - After every claim, cite the source number in brackets, like [1] or [2].
 - If the sources do not contain the answer, reply exactly: I don't know.
 - Answer in the same language as the question. Be brief."""
+
+DONT_KNOW = "I don't know."
+
+
+def cited_numbers(reply):
+    """The source numbers an answer cites, e.g. "... [1] ... [3]" gives [1, 3]."""
+    return sorted({int(n) for n in re.findall(r"\[(\d+)\]", reply)})
+
+
+def citation_problem(reply, count):
+    """Plain-code check of an answer against `count` sources. Returns "" when it is fine, else what is wrong."""
+    reply, cited = reply.strip(), cited_numbers(reply)
+    if reply == DONT_KNOW:
+        return ""
+    if "I don't know" in reply:
+        return "Do not mix an answer with 'I don't know'. Either answer with citations, or reply exactly: I don't know."
+    if not cited:
+        return "Your answer has no citations. Cite a source like [1] after every claim, or reply exactly: I don't know."
+    if any(n < 1 or n > count for n in cited):
+        return f"You cited a source that does not exist. Only use [1] to [{count}]."
+    return ""
 
 
 def answer(question, sources=None, feedback=""):
