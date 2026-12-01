@@ -11,18 +11,21 @@ Rules:
 - Answer in the same language as the question. Be brief."""
 
 
-def answer(question):
-    """Answer `question` from the indexed files. Returns (reply, sources)."""
-    sources = search(question)
+def answer(question, sources=None, feedback=""):
+    """Answer `question` from the indexed files. Returns (reply, sources).
+    `feedback` explains why a previous answer was rejected, so the model can fix it."""
+    sources = sources or search(question)
     context = "\n\n".join(
         f"[{n}] ({Path(s['path']).name}, page {s['page']})\n{s['content']}"
         for n, s in enumerate(sources, start=1)
     )
-    reply = chat([
+    messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": f"Sources:\n{context}\n\nQuestion: {question}"},
-    ])
-    return reply, sources
+    ]
+    if feedback:
+        messages.append({"role": "user", "content": f"Your previous answer was rejected: {feedback} Answer again."})
+    return chat(messages), sources
 
 
 if __name__ == "__main__":

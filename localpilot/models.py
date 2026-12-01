@@ -22,18 +22,18 @@ def embed(text):
     return embed_many([text])[0]
 
 
-def chat(messages):
-    """Send a chat (a list of {"role", "content"} messages) to the local LLM and return its reply."""
-    response = requests.post(
-        f"{config.OLLAMA_URL}/api/chat",
-        json={
-            "model": config.CHAT_MODEL,
-            "messages": messages,
-            "stream": False,
-            "think": False,
-            "options": {"temperature": 0},
-        },
-        timeout=300,
-    )
+def chat(messages, schema=None):
+    """Send a chat (a list of {"role", "content"} messages) to the local LLM and return its reply.
+    With `schema` (a JSON schema), the reply is forced to be JSON matching it."""
+    body = {
+        "model": config.CHAT_MODEL,
+        "messages": messages,
+        "stream": False,
+        "think": False,
+        "options": {"temperature": 0},
+    }
+    if schema:
+        body["format"] = schema
+    response = requests.post(f"{config.OLLAMA_URL}/api/chat", json=body, timeout=300)
     response.raise_for_status()
     return response.json()["message"]["content"]
