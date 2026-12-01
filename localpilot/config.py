@@ -20,3 +20,4 @@ EMBED_BATCH_SIZE = int(os.environ.get("EMBED_BATCH_SIZE", 64))
 TOP_K = int(os.environ.get("TOP_K", 5))
 SEARCH_CANDIDATES = int(os.environ.get("SEARCH_CANDIDATES", 20))
 RRF_K = int(os.environ.get("RRF_K", 60))
+RERANKER = os.environ.get("RERANKER", "")  # cross-encoder name to rerank with, e.g. BAAI/bge-reranker-v2-m3; empty = off

@@ -1,7 +1,9 @@
 requests
 numpy
 psycopg[binary]
-python-dotenv 
+python-dotenv
 pymupdf
 langgraph
 mcp
+pywebview
+sentence-transformers
