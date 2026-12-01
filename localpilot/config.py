@@ -1,9 +1,10 @@
 """All settings in one place. Each value comes from .env if it is set there, otherwise the default below."""
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")  # the project's .env, whatever folder we are started from
 
 # Machine-specific: set these in .env
 DATABASE_URL = os.environ["DATABASE_URL"]

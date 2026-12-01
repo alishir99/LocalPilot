@@ -4,3 +4,4 @@ psycopg[binary]
 python-dotenv 
 pymupdf
 langgraph
+mcp
