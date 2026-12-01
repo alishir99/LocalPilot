@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LocalPilot</title>
+<style>
+  /* Liquid Glass, Windows edition: the window itself is Windows 11 Acrylic (frosted glass);
+     this page is transparent and adds a tint, glass layers, highlights and the thinking glow. */
+  :root {
+    --tint: rgba(20, 20, 26, 0.52);
+    --glass: rgba(255, 255, 255, 0.07);
+    --glass-hover: rgba(255, 255, 255, 0.12);
+    --edge: rgba(255, 255, 255, 0.12);
+    --shine: rgba(255, 255, 255, 0.24);
+    --text: #f5f5f7;
+    --text-2: rgba(235, 235, 245, 0.68);
+    --text-3: rgba(235, 235, 245, 0.42);
+    --accent: #0a84ff;
+    --accent-soft: rgba(10, 132, 255, 0.22);
+    --accent-text: #7cc0ff;
+    --danger: #ff6961;
+    --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+    --font: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+    --font-display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: transparent;
+    color: var(--text);
+    font: 15px/1.6 var(--font);
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+    user-select: none;
+  }
+  .panel {
+    max-height: 640px;
+    display: flex; flex-direction: column;
+    background:
+      radial-gradient(120% 80px at 50% 0, rgba(255, 255, 255, 0.07), transparent 70%),
+      var(--tint);
+    box-shadow: inset 0 1px 0 var(--shine), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  }
+
+  /* ---------- the capsule search field ---------- */
+  .top { padding: 12px; flex-shrink: 0; position: relative; z-index: 0; }
+  @property --angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+  .capsule {
+    position: relative; height: 56px; border-radius: 28px;
+    display: flex; align-items: center; gap: 12px; padding: 0 10px 0 20px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.11), rgba(255,255,255,0.05));
+    box-shadow: inset 0 1px 0 var(--shine), inset 0 0 0 1px var(--edge), 0 6px 20px rgba(0, 0, 0, 0.18);
+  }
+  /* Siri-style glow: a rotating rainbow ring that only shows while LocalPilot is thinking */
+  .capsule::before, .capsule::after {
+    content: ""; position: absolute; inset: -2px; border-radius: inherit; pointer-events: none;
+    background: conic-gradient(from var(--angle), #0a84ff, #5e5ce6, #bf5af2, #ff375f, #ff9f0a, #ffd60a, #30d158, #64d2ff, #0a84ff);
+    opacity: 0; transition: opacity .35s var(--ease);
+  }
+  .capsule::before {
+    padding: 2px;
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude;
+  }
+  .capsule::after { inset: 2px; filter: blur(14px); z-index: -1; }
+  .busy .capsule::before { opacity: 1; animation: spin 2.2s linear infinite; }
+  .busy .capsule::after { opacity: .45; animation: spin 2.2s linear infinite; }
+  @keyframes spin { to { --angle: 360deg; } }
+
+  .capsule > svg { width: 22px; height: 22px; flex-shrink: 0; color: var(--text-2); transition: color .3s var(--ease); }
+  .busy .capsule > svg { color: #fff; }
+  #q {
+    flex: 1; min-width: 0; background: none; border: 0; outline: 0;
+    color: var(--text); font: 300 23px/1 var(--font-display); letter-spacing: -0.012em;
+    caret-color: var(--accent);
+  }
+  #q::placeholder { color: var(--text-3); }
+  .tools { display: flex; gap: 6px; }
+  .tool {
+    width: 38px; height: 38px; border-radius: 19px; border: 0; cursor: pointer;
+    display: grid; place-items: center; color: var(--text-2);
+    background: var(--glass); box-shadow: inset 0 1px 0 rgba(255,255,255,.14), inset 0 0 0 1px rgba(255,255,255,.06);
+    transition: background .2s var(--ease), color .2s var(--ease), transform .25s var(--spring);
+  }
+  .tool svg { width: 18px; height: 18px; }
+  .tool:hover { background: var(--glass-hover); color: var(--text); transform: scale(1.06); }
+  .tool:active { transform: scale(.94); }
+
+  /* ---------- results ---------- */
+  .body { overflow-y: auto; padding: 6px 24px 14px; }
+  .body:empty { display: none; }
+  .body::-webkit-scrollbar { width: 8px; }
+  .body::-webkit-scrollbar-thumb { background: rgba(255,255,255,.16); border-radius: 4px; }
+  .enter { animation: enter .32s var(--ease) both; }
+  @keyframes enter { from { opacity: 0; transform: translateY(6px) scale(.99); filter: blur(2px); } }
+
+  .status {
+    font-size: 14px; font-weight: 500; padding: 4px 0 6px;
+    background: linear-gradient(90deg, var(--text-3) 0%, #fff 50%, var(--text-3) 100%);
+    background-size: 200% 100%;
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    animation: shimmer 1.6s linear infinite;
+  }
+  @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+  .answer { font-size: 15.5px; line-height: 1.68; user-select: text; max-width: 68ch; text-shadow: 0 1px 2px rgba(0,0,0,.25); }
+  .answer p + p, .answer ul + p, .answer p + ul { margin-top: 10px; }
+  .answer ul { padding-left: 20px; }
+  .answer strong { font-weight: 600; }
+  .answer em { font-style: normal; font-family: Consolas, monospace; font-size: .92em; color: var(--text-2); }
+
+  .cite {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 20px; height: 20px; padding: 0 6px; margin: 0 1px; vertical-align: 1px;
+    border: 0; border-radius: 10px; cursor: pointer;
+    background: var(--accent-soft); color: var(--accent-text);
+    box-shadow: inset 0 0 0 1px rgba(10,132,255,.35);
+    font: 600 11.5px/1 var(--font); text-shadow: none;
+    transition: background .2s var(--ease), color .2s var(--ease), transform .25s var(--spring);
+  }
+  .cite:hover, .cite.lit { background: var(--accent); color: #fff; transform: scale(1.1); }
+
+  .label {
+    font-size: 12px; font-weight: 600; letter-spacing: .02em;
+    color: var(--text-3); margin: 18px 0 10px;
+  }
+  .sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+  .card, .row {
+    display: flex; gap: 12px; width: 100%; text-align: left; cursor: pointer;
+    border: 0; color: inherit; font: inherit; border-radius: 18px;
+    background: var(--glass);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.14), inset 0 0 0 1px rgba(255,255,255,.07);
+    transition: background .2s var(--ease), transform .3s var(--spring), box-shadow .2s var(--ease);
+  }
+  .card { flex-direction: column; gap: 6px; padding: 12px 14px; }
+  .card:hover, .row:hover, .card.lit {
+    background: var(--glass-hover); transform: translateY(-2px);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.2), inset 0 0 0 1px rgba(255,255,255,.12), 0 10px 24px rgba(0,0,0,.25);
+  }
+  .card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .num {
+    flex-shrink: 0; width: 20px; height: 20px; border-radius: 10px;
+    display: grid; place-items: center; font: 600 11.5px/1 var(--font);
+    background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1px rgba(10,132,255,.35);
+  }
+  .name { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .page {
+    flex-shrink: 0; margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--text-2);
+    padding: 2px 8px; border-radius: 9px; background: rgba(255,255,255,.08);
+  }
+  .snippet {
+    font-size: 12.5px; line-height: 1.5; color: var(--text-2);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .squircle {
+    width: 40px; height: 40px; flex-shrink: 0; border-radius: 11px;
+    display: grid; place-items: center;
+    background: linear-gradient(180deg, #ff6b61, #e8352b);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 4px 10px rgba(232,53,43,.3);
+    font: 700 10px/1 var(--font); color: #fff; letter-spacing: .04em;
+  }
+  .squircle.doc { background: linear-gradient(180deg, #8e8e93, #636366); box-shadow: inset 0 1px 0 rgba(255,255,255,.35); }
+  .rows { display: flex; flex-direction: column; gap: 6px; }
+  .row { align-items: center; padding: 8px 14px 8px 8px; }
+  .row .meta { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+  .row .folder { font-size: 12.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .chev { width: 16px; height: 16px; color: var(--text-3); }
+
+  .note { display: flex; gap: 14px; align-items: flex-start; padding: 6px 0 4px; }
+  .note .glyph {
+    width: 36px; height: 36px; border-radius: 18px; flex-shrink: 0; display: grid; place-items: center;
+    background: var(--glass); box-shadow: inset 0 1px 0 rgba(255,255,255,.14); color: var(--text-2);
+  }
+  .note .glyph svg { width: 18px; height: 18px; }
+  .note.error .glyph { color: var(--danger); }
+  .note h3, .confirm h3 { font: 600 15.5px/1.4 var(--font); }
+  .note p, .confirm p { font-size: 13.5px; color: var(--text-2); margin-top: 2px; }
+
+  .confirm {
+    display: flex; gap: 14px; align-items: center; padding: 12px; border-radius: 20px;
+    background: var(--glass); box-shadow: inset 0 1px 0 rgba(255,255,255,.14), inset 0 0 0 1px rgba(255,255,255,.07);
+  }
+  .confirm .meta { flex: 1; min-width: 0; }
+  .confirm h3 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .btn {
+    height: 36px; padding: 0 16px; border-radius: 18px; border: 0; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 8px;
+    font: 600 13.5px/1 var(--font); color: var(--text);
+    background: var(--glass-hover); box-shadow: inset 0 1px 0 rgba(255,255,255,.18), inset 0 0 0 1px rgba(255,255,255,.08);
+    transition: filter .2s var(--ease), transform .25s var(--spring);
+  }
+  .btn:hover { filter: brightness(1.2); }
+  .btn:active { transform: scale(.96); }
+  .btn.primary {
+    background: linear-gradient(180deg, #3d9bff, var(--accent)); color: #fff;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 6px 16px rgba(10,132,255,.35);
+  }
+  kbd {
+    font: 500 11px/1 var(--font); color: var(--text-3);
+    border-radius: 6px; padding: 3px 6px; background: rgba(255,255,255,.08);
+  }
+  .btn kbd { color: inherit; opacity: .8; background: rgba(255,255,255,.16); }
+
+  .foot {
+    display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 24px; flex-shrink: 0;
+    font-size: 12px; color: var(--text-3);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  .foot svg { width: 13px; height: 13px; }
+  .foot .keys { margin-left: auto; display: flex; gap: 14px; }
+  .idle .foot { display: none; }
+
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .busy .capsule::before { opacity: 1; }
+    .status { color: var(--text-2); background: none; }
+  }
+</style>
+</head>
+<body>
+<div class="panel idle" id="panel">
+  <div class="top">
+    <div class="capsule">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>
+      </svg>
+      <input id="q" type="text" placeholder="Ask LocalPilot" autocomplete="off" spellcheck="false" aria-label="Ask LocalPilot">
+      <div class="tools">
+        <button class="tool" data-prefix="Which file is about " title="Find a file" aria-label="Find a file">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4"/><path d="M14 3l5 5h-5z"/><circle cx="16.5" cy="16.5" r="3"/><path d="M21 21l-2.3-2.3"/></svg>
+        </button>
+        <button class="tool" data-prefix="Open " title="Open a file" aria-label="Open a file">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+  <div class="body" id="body" aria-live="polite"></div>
+  <div class="foot">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+    <span id="model">On-device · private</span>
+    <span class="keys"><span><kbd>↵</kbd> ask</span><span><kbd>esc</kbd> close</span></span>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const panel = $("#panel"), body = $("#body"), q = $("#q");
+let busy = false, pending = false;
+
+const ICON = {
+  chev: `<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>`,
+  info: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>`,
+  warn: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17h.01"/></svg>`,
+};
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fileIcon = (name) => {
+  const ext = (name.split(".").pop() || "").toUpperCase();
+  return ext === "PDF" ? `<span class="squircle">PDF</span>` : `<span class="squircle doc">${esc(ext.slice(0, 3))}</span>`;
+};
+
+// Small, safe markdown: escape first, then **bold**, $math$, lists, paragraphs, and [n] citation pills
+function render(text) {
+  return esc(text.trim()).split(/\n{2,}/).map((block) => {
+    const lines = block.split("\n");
+    const inline = (s) => s
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/\$([^$\n]+)\$/g, "<em>$1</em>")
+      .replace(/\[(\d+)\]/g, '<button class="cite" data-n="$1" aria-label="Open source $1">$1</button>');
+    if (lines.every((l) => /^\s*[-*•]\s+/.test(l))) {
+      return "<ul>" + lines.map((l) => "<li>" + inline(l.replace(/^\s*[-*•]\s+/, "")) + "</li>").join("") + "</ul>";
+    }
+    return "<p>" + inline(lines.join("<br>")) + "</p>";
+  }).join("");
+}
+
+function show(html) {
+  body.innerHTML = html ? `<div class="enter">${html}</div>` : "";
+  panel.classList.toggle("idle", !html);
+  fit();
+}
+function fit() {
+  requestAnimationFrame(() => window.pywebview?.api.resize(panel.scrollHeight));
+}
+
+const note = (kind, glyph, title, text) =>
+  `<div class="note ${kind}"><span class="glyph">${glyph}</span><div><h3>${title}</h3><p>${text}</p></div></div>`;
+
+const views = {
+  answer({ text, sources }) {
+    if (!sources.length) {
+      return note("", ICON.info, "Your documents don't answer that",
+        "LocalPilot only answers from your own files. Try other words, or ask which file covers the topic.");
+    }
+    const cards = sources.map((s) => `
+      <button class="card" data-n="${s.n}">
+        <span class="card-head"><span class="num">${s.n}</span><span class="name">${esc(s.name)}</span>
+        ${s.page ? `<span class="page">p. ${s.page}</span>` : ""}</span>
+        <span class="snippet">${esc(s.snippet)}</span>
+      </button>`).join("");
+    return `<div class="answer">${render(text)}</div><div class="label">Sources</div><div class="sources">${cards}</div>`;
+  },
+  files({ files }) {
+    const rows = files.map((f, i) => `
+      <button class="row" data-i="${i}">${fileIcon(f.name)}
+        <span class="meta"><span class="name">${esc(f.name)}</span><span class="folder">${esc(f.folder)}</span></span>${ICON.chev}
+      </button>`).join("");
+    return `<div class="label" style="margin-top:4px">Most relevant files</div><div class="rows">${rows}</div>`;
+  },
+  approve({ file }) {
+    return `<div class="confirm">${fileIcon(file)}
+      <div class="meta"><h3>Open ${esc(file)}?</h3><p>LocalPilot will open it in its default app.</p></div>
+      <button class="btn" id="no">Cancel <kbd>esc</kbd></button>
+      <button class="btn primary" id="yes">Open <kbd>↵</kbd></button></div>`;
+  },
+  message({ text }) {
+    return `<div class="answer">${render(text)}</div>`;
+  },
+  error({ text }) {
+    return note("error", ICON.warn, "Something isn't running",
+      `Check that Ollama and the database are started (docker compose up -d). ${esc(text).slice(0, 160)}`);
+  },
+};
+
+async function handle(promise) {
+  busy = true; panel.classList.add("busy");
+  const result = await promise;
+  busy = false; panel.classList.remove("busy");
+  pending = result.type === "approve";
+  show(views[result.type](result));
+  if (pending) $("#yes").focus();
+}
+
+function ask() {
+  const text = q.value.trim();
+  if (!text || busy) return;
+  ui.status("Understanding…");
+  handle(window.pywebview.api.ask(text));
+}
+
+function decide(yes) {
+  if (!pending) return;
+  pending = false;
+  ui.status(yes ? "Opening…" : "Cancelling…");
+  handle(window.pywebview.api.approve(yes));
+}
+
+window.ui = {
+  status(text) { show(`<div class="status">${esc(text)}</div>`); },
+  focus() { q.focus(); q.select(); fit(); },
+};
+
+q.addEventListener("keydown", (e) => { if (e.key === "Enter") ask(); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (pending) decide(false); else window.pywebview.api.hide();
+});
+document.querySelectorAll(".tool").forEach((b) => b.addEventListener("click", () => {
+  q.value = b.dataset.prefix; q.focus();
+}));
+body.addEventListener("click", (e) => {
+  const el = e.target.closest("button");
+  if (!el) return;
+  if (el.id === "yes" || el.id === "no") return decide(el.id === "yes");
+  if (el.dataset.n) return window.pywebview.api.open_source(+el.dataset.n);
+  if (el.dataset.i) return window.pywebview.api.open_found(+el.dataset.i);
+});
+// Hovering a citation pill lights up its source card, and the other way round
+body.addEventListener("mouseover", (e) => {
+  const n = e.target.closest("[data-n]")?.dataset.n;
+  body.querySelectorAll("[data-n]").forEach((el) => el.classList.toggle("lit", el.dataset.n === n));
+});
+window.addEventListener("blur", () => { if (!busy && !pending) window.pywebview?.api.hide(); });
+window.addEventListener("pywebviewready", async () => {
+  const { model } = await window.pywebview.api.info();
+  $("#model").textContent = `On-device · private · ${model}`;
+  fit();
+});
+</script>
+</body>
+</html>

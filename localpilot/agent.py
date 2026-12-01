@@ -37,6 +37,8 @@ class State(TypedDict):
     feedback: str
     attempts: int
     file: str
+    cited: list
+    files: list
 
 
 # ---------- nodes: each takes the state and returns only the keys it changes ----------
@@ -73,21 +75,16 @@ def verify(state):
         problem = ""
 
     if problem and state["attempts"] >= MAX_ATTEMPTS:
-        return {"feedback": "", "reply": "I don't know."}  # still wrong after retries: refuse rather than guess
+        return {"feedback": "", "reply": "I don't know.", "cited": []}  # still wrong after retries: refuse rather than guess
     if problem:
         return {"feedback": problem}
-
-    lines = [
-        f"  [{n}] {Path(state['sources'][n - 1]['path']).name}, page {state['sources'][n - 1]['page']}"
-        for n in sorted(set(cited))
-    ]
-    return {"feedback": "", "reply": reply + ("\n\nSources:\n" + "\n".join(lines) if lines else "")}
+    return {"feedback": "", "cited": sorted(set(cited))}
 
 
 def find_files(state):
     """Find agent: list the files most relevant to the request."""
-    names = list(dict.fromkeys(Path(s["path"]).name for s in search(state["request"], k=10)))
-    return {"reply": "Most relevant files:\n" + "\n".join(f"  - {name}" for name in names[:5])}
+    paths = list(dict.fromkeys(s["path"] for s in search(state["request"], k=10)))[:5]
+    return {"files": paths, "reply": "Most relevant files:\n" + "\n".join(f"  - {Path(p).name}" for p in paths)}
 
 
 def pick_file(state):
@@ -149,7 +146,9 @@ def run(graph, request, ask=input):
         question = result["__interrupt__"][0].value
         approved = ask(f"{question} (yes/no) ").strip().lower().startswith("y")
         result = graph.invoke(Command(resume=approved), config)
-    return result["reply"]
+    lines = [f"  [{n}] {Path(result['sources'][n - 1]['path']).name}, page {result['sources'][n - 1]['page']}"
+             for n in result.get("cited", [])]
+    return result["reply"] + ("\n\nSources:\n" + "\n".join(lines) if lines else "")
 
 
 if __name__ == "__main__":
